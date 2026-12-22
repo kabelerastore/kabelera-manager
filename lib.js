@@ -125,20 +125,81 @@
   function mmDefaultChildColor(root, parentId) {
     var p = mmFind(root, parentId); return (p && p.color) ? p.color : '#2f80ed';
   }
+  // copia profunda do ramo com ids novos (pra duplicar / colar)
+  function mmClone(node) {
+    var c = mmNewNode(node.text, node.color);
+    c.collapsed = !!node.collapsed;
+    c.children = (node.children || []).map(mmClone);
+    return c;
+  }
+  // duplica o ramo (com tudo que pendura) logo abaixo dele; devolve a copia (ou null na raiz)
+  function mmDuplicate(root, id) {
+    var p = mmFindParent(root, id); if (!p) return null;
+    var n = mmFind(root, id); var c = mmClone(n);
+    p.children.splice(p.children.indexOf(n) + 1, 0, c);
+    return c;
+  }
+  // onde cai um ramo solto sobre o alvo: 'before' | 'after' (irmao) ou 'child'
+  // devolve {parentId, index} ou null se nao da (raiz como irma, etc.)
+  function mmDropSlot(root, targetId, where) {
+    if (where === 'child') { var t = mmFind(root, targetId); return t ? { parentId: t.id, index: (t.children || []).length } : null; }
+    var p = mmFindParent(root, targetId); if (!p) return null;
+    var i = p.children.indexOf(mmFind(root, targetId));
+    return { parentId: p.id, index: where === 'before' ? i : i + 1 };
+  }
+  // move o ramo pra antes/depois/dentro do alvo (reordenar como no MindMaster)
+  function mmMoveRelative(root, nodeId, targetId, where) {
+    if (nodeId === targetId) return root;
+    var p = mmFindParent(root, nodeId); if (!p) return root; // raiz => no-op
+    if (mmIsDescendant(root, nodeId, targetId)) return root;  // laco => no-op
+    var n = mmFind(root, nodeId);
+    p.children.splice(p.children.indexOf(n), 1); // tira primeiro, depois calcula o indice
+    var slot = mmDropSlot(root, targetId, where);
+    if (!slot) { p.children.push(n); return root; }
+    var np = mmFind(root, slot.parentId); np.children = np.children || [];
+    np.children.splice(slot.index, 0, n);
+    if (where === 'child') np.collapsed = false;
+    return root;
+  }
+  // insere uma copia do ramo antes/depois/dentro do alvo; devolve a copia (ou null)
+  function mmCopyRelative(root, node, targetId, where) {
+    var slot = mmDropSlot(root, targetId, where); if (!slot) return null;
+    var c = mmClone(node); var np = mmFind(root, slot.parentId);
+    np.children = np.children || []; np.children.splice(slot.index, 0, c);
+    if (where === 'child') np.collapsed = false;
+    return c;
+  }
+  // layout: com opts.sizes ({id:{w,h}}) o filho comeca onde o pai termina (+hgap)
+  // e a altura de cada ramo e respeitada; sem sizes, colunas fixas (colW)
   function mmLayout(root, opts) {
     opts = opts || {}; var colW = opts.colW || 220, gap = opts.gap || 44, startY = opts.startY || 24;
+    var sizes = opts.sizes || null, hgap = opts.hgap || 56, vgap = opts.vgap || 12;
     var out = []; var y = startY;
-    (function walk(n, depth, parentId) {
-      var pos = { id: n.id, x: depth * colW, y: 0, depth: depth, parentId: parentId };
+    (function walk(n, depth, parentId, x) {
+      var sz = sizes && sizes[n.id];
+      var pos = { id: n.id, x: sizes ? x : depth * colW, y: 0, depth: depth, parentId: parentId };
       var kids = n.collapsed ? [] : (n.children || []);
-      if (!kids.length) { pos.y = y; y += gap; }
+      var childX = sizes ? x + (sz ? sz.w : 0) + hgap : 0;
+      if (!kids.length) {
+        if (sizes) { var h = Math.max(sz ? sz.h : 0, gap - vgap); pos.y = y + h / 2; y += h + vgap; }
+        else { pos.y = y; y += gap; }
+      }
       else {
-        var first, last;
-        kids.forEach(function (k, i) { var cp = walk(k, depth + 1, n.id); if (i === 0) first = cp; last = cp; });
+        var first, last, y0 = y, startIdx = out.length;
+        kids.forEach(function (k, i) { var cp = walk(k, depth + 1, n.id, childX); if (i === 0) first = cp; last = cp; });
         pos.y = (first.y + last.y) / 2;
+        // pai mais alto que o bloco dos filhos (texto em varias linhas): abre espaco
+        if (sizes && sz) {
+          var span = (y - vgap) - y0;
+          if (span < sz.h) {
+            var extra = sz.h - span;
+            for (var j = startIdx; j < out.length; j++) out[j].y += extra / 2;
+            pos.y += extra / 2; y += extra;
+          }
+        }
       }
       out.push(pos); return pos;
-    })(root, 0, null);
+    })(root, 0, null, 0);
     return out;
   }
 
@@ -151,6 +212,8 @@
     normalizeTheme: normalizeTheme,
     mmNewNode: mmNewNode, mmSafeColor: mmSafeColor, mmFind: mmFind, mmFindParent: mmFindParent,
     mmAddChild: mmAddChild, mmAddSibling: mmAddSibling, mmRemove: mmRemove, mmIsDescendant: mmIsDescendant,
-    mmMove: mmMove, mmUpdate: mmUpdate, mmDefaultChildColor: mmDefaultChildColor, mmLayout: mmLayout
+    mmMove: mmMove, mmUpdate: mmUpdate, mmDefaultChildColor: mmDefaultChildColor, mmLayout: mmLayout,
+    mmClone: mmClone, mmDuplicate: mmDuplicate, mmDropSlot: mmDropSlot,
+    mmMoveRelative: mmMoveRelative, mmCopyRelative: mmCopyRelative
   };
 });

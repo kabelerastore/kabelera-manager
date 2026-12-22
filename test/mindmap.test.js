@@ -104,3 +104,55 @@ test('mmLayout da x por profundidade e y de slot; respeita collapsed', () => {
   var pos2 = KM.mmLayout(s.root, { colW: 200, gap: 40, startY: 20 });
   assert.ok(!pos2.some(function (p) { return p.id === s.a1.id; }));
 });
+
+test('mmDuplicate copia o ramo inteiro logo abaixo, com ids novos', () => {
+  var s = sampleTree();
+  var c = KM.mmDuplicate(s.root, s.a.id);
+  assert.strictEqual(s.root.children[1].id, c.id);
+  assert.strictEqual(c.text, 'A');
+  assert.notStrictEqual(c.id, s.a.id);
+  assert.strictEqual(c.children.length, 1);
+  assert.strictEqual(c.children[0].text, 'A1');
+  assert.notStrictEqual(c.children[0].id, s.a1.id);
+  c.children[0].text = 'mudou';
+  assert.strictEqual(s.a1.text, 'A1'); // copia independente
+  assert.strictEqual(KM.mmDuplicate(s.root, s.root.id), null); // raiz nao duplica
+});
+
+test('mmMoveRelative reordena antes/depois e vira filho', () => {
+  var s = sampleTree();
+  KM.mmMoveRelative(s.root, s.b.id, s.a.id, 'before');
+  assert.deepStrictEqual(s.root.children.map(function (n) { return n.text; }), ['B', 'A']);
+  KM.mmMoveRelative(s.root, s.b.id, s.a.id, 'after');
+  assert.deepStrictEqual(s.root.children.map(function (n) { return n.text; }), ['A', 'B']);
+  KM.mmMoveRelative(s.root, s.b.id, s.a1.id, 'child');
+  assert.strictEqual(KM.mmFindParent(s.root, s.b.id).id, s.a1.id);
+  KM.mmMoveRelative(s.root, s.a.id, s.a1.id, 'after'); // laco => nada muda
+  assert.strictEqual(KM.mmFindParent(s.root, s.a.id).id, s.root.id);
+  KM.mmMoveRelative(s.root, s.a.id, s.root.id, 'before'); // irma da raiz => volta pro lugar
+  assert.ok(KM.mmFind(s.root, s.a.id));
+});
+
+test('mmCopyRelative solta uma copia e mantem o original', () => {
+  var s = sampleTree();
+  var c = KM.mmCopyRelative(s.root, s.a1, s.b.id, 'child');
+  assert.strictEqual(KM.mmFindParent(s.root, c.id).id, s.b.id);
+  assert.strictEqual(KM.mmFindParent(s.root, s.a1.id).id, s.a.id);
+  assert.strictEqual(KM.mmCopyRelative(s.root, s.a1, s.root.id, 'after'), null);
+});
+
+test('mmLayout com sizes: filho comeca onde o pai termina e nada se sobrepoe', () => {
+  var s = sampleTree();
+  var sizes = {};
+  sizes[s.root.id] = { w: 80, h: 26 };
+  sizes[s.a.id] = { w: 300, h: 60 }; // texto longo, quebrado em linhas
+  sizes[s.b.id] = { w: 40, h: 26 };
+  sizes[s.a1.id] = { w: 40, h: 26 };
+  var byId = {};
+  KM.mmLayout(s.root, { sizes: sizes, hgap: 50, vgap: 10, gap: 36, startY: 0 }).forEach(function (p) { byId[p.id] = p; });
+  assert.strictEqual(byId[s.a.id].x, 130);
+  assert.strictEqual(byId[s.a1.id].x, 130 + 300 + 50);
+  // A (60 de altura) e B nao se encostam
+  var aBottom = byId[s.a.id].y + 30, bTop = byId[s.b.id].y - 13;
+  assert.ok(bTop >= aBottom, 'B comeca depois de A terminar');
+});
