@@ -507,6 +507,12 @@ function renderMobileNav(){
 function renderContent(){
   var r = state.route;
   var el = document.getElementById('content');
+  var _pageScroll=null;
+  if(r.name==='mapas' && state.currentMapId){
+    var _cv=document.querySelector('.mm-canvas');
+    if(_cv) state.mapScroll={ id:state.currentMapId, l:_cv.scrollLeft, t:_cv.scrollTop };
+    _pageScroll=window.scrollY;
+  }
   if(r.name==='dashboard') el.innerHTML = viewDashboard();
   else if(r.name==='todas') el.innerHTML = viewTodas(r.query.view||'lista');
   else if(r.name==='area') el.innerHTML = viewArea(r.params.areaId, r.query.view||'kanban');
@@ -522,7 +528,12 @@ function renderContent(){
   else if(r.name==='afiliados') el.innerHTML = viewAfiliados();
   else el.innerHTML = '<div class="empty-state">Página não encontrada.</div>';
   wireDynamicCharts();
-  if(r.name==='mapas' && state.currentMapId) renderMapStage();
+  if(r.name==='mapas' && state.currentMapId){
+    renderMapStage();
+    var cv=document.querySelector('.mm-canvas');
+    if(cv && state.mapScroll && state.mapScroll.id===state.currentMapId){ cv.scrollLeft=state.mapScroll.l; cv.scrollTop=state.mapScroll.t; }
+    if(_pageScroll!==null) window.scrollTo(window.scrollX,_pageScroll);
+  }
 }
 
 /* ---- Métricas (relatório de redes sociais embutido) ---- */
@@ -701,7 +712,18 @@ function viewMapEditor(){
   var sel=state.mapSelectedNodeId; var isRoot = m.data && sel===m.data.id;
   var selNode = KM.mmFind(m.data, sel);
   var saveTxt = state.mapSaveState==='salvando'?'salvando...':state.mapSaveState==='erro'?'erro ao salvar':'salvo';
-  var bar = '<div class="mm-actionbar">'+
+  var bar = mapActionBarHtml();
+  return '<div class="mm-top"><button class="btn btn-ghost btn-sm" id="mapBackBtn">'+icon('chevronLeft',14)+'<span>voltar</span></button>'+
+    '<span class="mm-name">'+esc(m.title)+'</span>'+
+    '<span class="mm-save mm-save-'+state.mapSaveState+'">'+saveTxt+'</span></div>'+
+    bar + (state.mapMoveMode?'<div class="mm-movehint">Toque no ramo-destino pra pendurar o ramo ali.</div>':'')+
+    '<div class="mm-canvas"><div class="mm-stage" id="mmStage"></div></div>'+
+    '<div class="mm-tips">Dica: clique no ramo e digite · Tab = filho · Enter = irmão · arraste pra reorganizar (em cima/embaixo = irmão, no meio = filho) · Ctrl + arrastar = duplicar · botão direito = mais opções</div>';
+}
+function mapActionBarHtml(){
+  var m=state.map; var sel=state.mapSelectedNodeId; var isRoot = m.data && sel===m.data.id;
+  var selNode = KM.mmFind(m.data, sel);
+  return '<div class="mm-actionbar">'+
     '<span class="mm-sel">Ramo: <b>'+(selNode?esc(selNode.text):'—')+'</b></span>'+
     '<button class="chip" data-mm="child">+ ramo filho</button>'+
     '<button class="chip" data-mm="sibling"'+(isRoot?' disabled':'')+'>+ ramo irmão</button>'+
@@ -712,12 +734,6 @@ function viewMapEditor(){
     '<button class="chip'+(state.mapMoveMode?' chip-on':'')+'" data-mm="move"'+(isRoot?' disabled':'')+'>mover</button>'+
     '<button class="chip chip-danger" data-mm="delete"'+(isRoot?' disabled':'')+'>excluir</button>'+
     '</div>';
-  return '<div class="mm-top"><button class="btn btn-ghost btn-sm" id="mapBackBtn">'+icon('chevronLeft',14)+'<span>voltar</span></button>'+
-    '<span class="mm-name">'+esc(m.title)+'</span>'+
-    '<span class="mm-save mm-save-'+state.mapSaveState+'">'+saveTxt+'</span></div>'+
-    bar + (state.mapMoveMode?'<div class="mm-movehint">Toque no ramo-destino pra pendurar o ramo ali.</div>':'')+
-    '<div class="mm-canvas"><div class="mm-stage" id="mmStage"></div></div>'+
-    '<div class="mm-tips">Dica: clique no ramo e digite · Tab = filho · Enter = irmão · arraste pra reorganizar (em cima/embaixo = irmão, no meio = filho) · Ctrl + arrastar = duplicar · botão direito = mais opções</div>';
 }
 
 function renderMapStage(){
@@ -732,7 +748,7 @@ function renderMapStage(){
     var el=document.createElement('div');
     el.className='mm-node'+(n.id===state.mapSelectedNodeId?' sel':'')+(n.id===root.id?' mm-root':'');
     el.style.setProperty('--c',c);
-    el.setAttribute('data-node',n.id); el.setAttribute('draggable','true');
+    el.setAttribute('data-node',n.id);
     var tx=document.createElement('span'); tx.className='mm-txt'; tx.textContent=n.text; el.appendChild(tx);
     var kids=n.children||[];
     if(kids.length){ var cc=document.createElement('span'); cc.className='mm-collapse'; cc.setAttribute('data-collapse',n.id); cc.textContent=n.collapsed?'+':'–'; el.appendChild(cc); }
@@ -748,11 +764,8 @@ function layoutMapStage(){
   var root=state.map.data;
   var els={}; stage.querySelectorAll('[data-node]').forEach(function(el){ els[el.getAttribute('data-node')]=el; });
   var sizes={};
-  Object.keys(els).forEach(function(id){
-    var el=els[id];
-    el.classList.toggle('mm-multi', el.offsetHeight>32);
-    sizes[id]={ w:el.offsetWidth, h:el.offsetHeight };
-  });
+  Object.keys(els).forEach(function(id){ var el=els[id]; sizes[id]={ w:el.offsetWidth, h:el.offsetHeight }; });
+  Object.keys(els).forEach(function(id){ els[id].classList.toggle('mm-multi', sizes[id].h>32); });
   var pos={}; KM.mmLayout(root,{sizes:sizes, hgap:54, vgap:12, gap:38, startY:8}).forEach(function(p){ pos[p.id]=p; });
   var maxY=0,maxX=0;
   Object.keys(els).forEach(function(id){
@@ -782,16 +795,24 @@ function layoutMapStage(){
   stage.insertBefore(svg, stage.firstChild);
 }
 
+/* selecionar ramo sem redesenhar a tela inteira */
+function mapSelect(id){
+  state.mapSelectedNodeId=id;
+  document.querySelectorAll('.mm-node.sel').forEach(function(x){ x.classList.remove('sel'); });
+  var el=document.querySelector('.mm-node[data-node="'+id+'"]'); if(el) el.classList.add('sel');
+  var bar=document.querySelector('.mm-actionbar');
+  if(bar){ var t=document.createElement('div'); t.innerHTML=mapActionBarHtml(); bar.replaceWith(t.firstChild); }
+}
 /* ---- mapas: editar o texto direto no ramo (clicou, digitou) ---- */
 function mapStartEdit(id, firstChar){
   var el=document.querySelector('.mm-node[data-node="'+id+'"]'); if(!el) return;
   var tx=el.querySelector('.mm-txt'); if(!tx) return;
   var n=KM.mmFind(state.map.data,id); if(!n) return;
   state.mapEditingId=id;
-  el.classList.add('mm-editing'); el.setAttribute('draggable','false');
+  el.classList.add('mm-editing');
   tx.setAttribute('contenteditable','true'); tx.setAttribute('spellcheck','false');
   if(typeof firstChar==='string'){ tx.textContent=firstChar; layoutMapStage(); }
-  tx.focus();
+  try{ tx.focus({preventScroll:true}); }catch(_){ tx.focus(); }
   var range=document.createRange(); range.selectNodeContents(tx);
   if(typeof firstChar==='string') range.collapse(false); // caret no fim
   var s=window.getSelection(); s.removeAllRanges(); s.addRange(range);
@@ -1639,7 +1660,7 @@ document.addEventListener('click', function(e){
         mapMutate(function(r){ KM.mmMove(r, moving, nid); });
         return;
       }
-      state.mapSelectedNodeId=nid; renderContent(); return;
+      mapSelect(nid); return;
     }
   }
 
@@ -1819,24 +1840,83 @@ document.addEventListener('keydown', function(e){
 });
 
 /* mapas: arrastar pra reorganizar */
-var _mapDragId=null;
+
 function mapClearDrop(){ document.querySelectorAll('.mm-node.mm-drop-before,.mm-node.mm-drop-after,.mm-node.mm-drop-child').forEach(function(x){x.classList.remove('mm-drop-before','mm-drop-after','mm-drop-child','mm-drop-copy');}); }
-function mapDropZone(n, e){
+function mapDropZone(n, clientY){
   if(state.map && n.getAttribute('data-node')===state.map.data.id) return 'child';
-  var r=n.getBoundingClientRect(), f=(e.clientY-r.top)/r.height;
+  var r=n.getBoundingClientRect(), f=(clientY-r.top)/r.height;
   return f<0.3?'before':f>0.7?'after':'child';
 }
-document.addEventListener('dragstart', function(e){ var n=e.target.closest && e.target.closest('[data-node]'); if(n){ if(state.mapEditingId){ e.preventDefault(); return; } closeMapMenu(); _mapDragId=n.getAttribute('data-node'); if(e.dataTransfer){ e.dataTransfer.effectAllowed='copyMove'; try{ e.dataTransfer.setData('text/plain',''); }catch(_){} } } });
-document.addEventListener('dragover', function(e){ var n=e.target.closest && e.target.closest('[data-node]'); if(n && _mapDragId && state.map){ e.preventDefault(); mapClearDrop(); var tid=n.getAttribute('data-node'); var copy=e.ctrlKey||e.altKey||e.metaKey; if(e.dataTransfer) e.dataTransfer.dropEffect=copy?'copy':'move'; if(tid!==_mapDragId && (copy || !KM.mmIsDescendant(state.map.data,_mapDragId,tid))){ n.classList.add('mm-drop-'+mapDropZone(n,e)); if(copy) n.classList.add('mm-drop-copy'); } } });
-document.addEventListener('drop', function(e){ var n=e.target.closest && e.target.closest('[data-node]'); if(n && _mapDragId){ e.preventDefault(); var target=n.getAttribute('data-node'); var moving=_mapDragId; _mapDragId=null; var where=mapDropZone(n,e); var copy=e.ctrlKey||e.altKey||e.metaKey; mapClearDrop(); if(!state.map) return;
-  if(copy){ var src=KM.mmFind(state.map.data,moving); if(!src) return; var c=null; mapMutate(function(r){ c=KM.mmCopyRelative(r,src,target,where); }); if(c){ state.mapSelectedNodeId=c.id; renderContent(); } }
-  else if(target!==moving){ mapMutate(function(r){ KM.mmMoveRelative(r,moving,target,where); }); } } });
-document.addEventListener('dragend', function(){ _mapDragId=null; mapClearDrop(); });
-/* botão direito no ramo = menu rápido; duplo clique = editar */
+/* arrastar com o mouse (segura e arrasta): o ramo segue o cursor */
+var _mapDrag=null, _mapSuppressClick=false;
+document.addEventListener('pointerdown', function(e){
+  if(e.button!==0 || e.pointerType==='touch') return;
+  var n=e.target.closest && e.target.closest('.mm-node[data-node]'); if(!n || !state.map) return;
+  if(e.target.closest('[data-collapse]') || n.classList.contains('mm-editing')) return;
+  _mapDrag={ id:n.getAttribute('data-node'), el:n, x0:e.clientX, y0:e.clientY, active:false, ghost:null, target:null, where:null, copy:false };
+});
+function mapDragAutoScroll(e){
+  var cv=document.querySelector('.mm-canvas'); if(!cv) return;
+  var r=cv.getBoundingClientRect(), m=40, sp=14;
+  if(e.clientX<r.left+m) cv.scrollLeft-=sp; else if(e.clientX>r.right-m) cv.scrollLeft+=sp;
+  if(e.clientY<r.top+m) cv.scrollTop-=sp; else if(e.clientY>r.bottom-m) cv.scrollTop+=sp;
+}
+document.addEventListener('pointermove', function(e){
+  var d=_mapDrag; if(!d) return;
+  if(!d.active){
+    if(Math.abs(e.clientX-d.x0)+Math.abs(e.clientY-d.y0)<6) return;
+    if(d.id===state.map.data.id){ _mapDrag=null; return; } // tema central não se arrasta
+    if(state.mapEditingId){ var ae=document.activeElement; if(ae && ae.blur) ae.blur(); }
+    d.active=true; closeMapMenu();
+    var cur=document.querySelector('.mm-node[data-node="'+d.id+'"]')||d.el; d.el=cur;
+    cur.classList.add('mm-dragging');
+    var g=cur.cloneNode(true); g.className='mm-node mm-ghost'; g.style.setProperty('--c',cur.style.getPropertyValue('--c'));
+    g.style.left='0px'; g.style.top='0px'; document.body.appendChild(g); d.ghost=g;
+    document.body.classList.add('mm-is-dragging');
+  }
+  e.preventDefault();
+  d.ghost.style.transform='translate('+(e.clientX+12)+'px,'+(e.clientY+8)+'px)';
+  d.copy=e.ctrlKey||e.altKey||e.metaKey;
+  mapClearDrop(); d.target=null;
+  var under=document.elementFromPoint(e.clientX,e.clientY);
+  var n=under && under.closest && under.closest('.mm-node[data-node]');
+  if(n && !n.classList.contains('mm-ghost')){
+    var tid=n.getAttribute('data-node');
+    if(tid!==d.id && (d.copy || !KM.mmIsDescendant(state.map.data,d.id,tid))){
+      d.target=tid; d.where=mapDropZone(n,e.clientY);
+      n.classList.add('mm-drop-'+d.where); if(d.copy) n.classList.add('mm-drop-copy');
+    }
+  }
+  mapDragAutoScroll(e);
+});
+function mapEndDrag(e, cancel){
+  var d=_mapDrag; _mapDrag=null; if(!d || !d.active) return;
+  _mapSuppressClick=true; setTimeout(function(){ _mapSuppressClick=false; }, 0);
+  if(d.ghost) d.ghost.remove();
+  document.body.classList.remove('mm-is-dragging');
+  var src=document.querySelector('.mm-node.mm-dragging'); if(src) src.classList.remove('mm-dragging');
+  mapClearDrop();
+  if(cancel || !d.target || !state.map) return;
+  var copy=e && (e.ctrlKey||e.altKey||e.metaKey);
+  if(copy){
+    var node=KM.mmFind(state.map.data,d.id); if(!node) return; var c=null;
+    mapMutate(function(r){ c=KM.mmCopyRelative(r,node,d.target,d.where); });
+    if(c) mapSelect(c.id);
+  } else {
+    var moving=d.id, t=d.target, w=d.where;
+    mapMutate(function(r){ KM.mmMoveRelative(r,moving,t,w); });
+    mapSelect(moving);
+  }
+}
+document.addEventListener('pointerup', function(e){ mapEndDrag(e,false); });
+document.addEventListener('pointercancel', function(){ mapEndDrag(null,true); });
+document.addEventListener('keydown', function(e){ if(e.key==='Escape' && _mapDrag && _mapDrag.active) mapEndDrag(null,true); }, true);
+document.addEventListener('click', function(e){ if(_mapSuppressClick){ e.stopPropagation(); e.preventDefault(); _mapSuppressClick=false; } }, true);
+/* botão direito no ramo = menu rápido */
 document.addEventListener('contextmenu', function(e){
   var n=e.target.closest && e.target.closest('.mm-node[data-node]'); if(!n || !state.map) return;
   e.preventDefault(); var id=n.getAttribute('data-node');
-  if(state.mapSelectedNodeId!==id){ state.mapSelectedNodeId=id; renderContent(); }
+  if(state.mapSelectedNodeId!==id) mapSelect(id);
   openMapMenu(id, e.clientX, e.clientY);
 });
 window.addEventListener('scroll', closeMapMenu, true);
